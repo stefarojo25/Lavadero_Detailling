@@ -29,21 +29,30 @@ function makeOrderConsultationCode(orders, businessId) {
   const existingCodes = new Set(orders
     .filter((order) => order.business_id === businessId && order.status !== 'CANCELLED')
     .map((order) => order.consultationCode)
-    .filter((code) => /^\d{4}$/.test(String(code ?? ''))))
-  if (existingCodes.size >= 10000) throw new Error('No hay códigos de consulta disponibles para nuevas órdenes.')
+    .filter((code) => /^\d{4}$/.test(String(code ?? '')))
+    .map(String))
+  return makeUniqueOrderConsultationCode(existingCodes)
+}
 
-  let code
-  do {
-    if (globalThis.crypto?.getRandomValues) {
-      const randomValues = new Uint16Array(1)
-      do globalThis.crypto.getRandomValues(randomValues)
-      while (randomValues[0] >= 60000)
-      code = String(randomValues[0] % 10000).padStart(4, '0')
-    } else {
-      code = String(Math.floor(Math.random() * 10000)).padStart(4, '0')
-    }
-  } while (existingCodes.has(code))
-  return code
+function makeUniqueOrderConsultationCode(usedCodes) {
+  if (usedCodes.size >= 10000) throw new Error('No hay códigos de consulta disponibles para este negocio.')
+  const availableCodes = []
+  for (let value = 0; value < 10000; value += 1) {
+    const code = String(value).padStart(4, '0')
+    if (!usedCodes.has(code)) availableCodes.push(code)
+  }
+
+  let index
+  if (globalThis.crypto?.getRandomValues) {
+    const randomValues = new Uint16Array(1)
+    const ceiling = Math.floor(65536 / availableCodes.length) * availableCodes.length
+    do globalThis.crypto.getRandomValues(randomValues)
+    while (randomValues[0] >= ceiling)
+    index = randomValues[0] % availableCodes.length
+  } else {
+    index = Math.floor(Math.random() * availableCodes.length)
+  }
+  return availableCodes[index]
 }
 
 function removeLegacyVehicleCodes(vehicles) {
@@ -59,7 +68,8 @@ function migrateLegacyVehicleCodesToOrders(orders, vehicles, businessId) {
   const usedCodes = new Set(migratedOrders
     .filter((order) => order.business_id === businessId && order.status !== 'CANCELLED')
     .map((order) => order.consultationCode)
-    .filter((code) => /^\d{4}$/.test(String(code ?? ''))))
+    .filter((code) => /^\d{4}$/.test(String(code ?? '')))
+    .map(String))
 
   for (const vehicle of vehicles) {
     const legacyCode = String(vehicle.consultationCode ?? '')
@@ -76,11 +86,38 @@ function migrateLegacyVehicleCodesToOrders(orders, vehicles, businessId) {
   return migratedOrders
 }
 
+function migrateMissingOrderConsultationCodes(orders) {
+  const migratedOrders = orders.map((order) => ({ ...order }))
+  const codesByBusiness = new Map()
+
+  for (const order of migratedOrders) {
+    const businessId = order.business_id
+    if (!businessId || order.status === 'CANCELLED' || !/^\d{4}$/.test(String(order.consultationCode ?? ''))) continue
+    const usedCodes = codesByBusiness.get(businessId) ?? new Set()
+    const code = String(order.consultationCode)
+    if (usedCodes.has(code)) throw new Error(`La migración encontró códigos de consulta duplicados en el negocio ${businessId}. No se modificaron los códigos existentes.`)
+    usedCodes.add(code)
+    codesByBusiness.set(businessId, usedCodes)
+  }
+
+  for (const order of migratedOrders) {
+    const businessId = order.business_id
+    if (!businessId || order.status === 'CANCELLED' || /^\d{4}$/.test(String(order.consultationCode ?? ''))) continue
+    const usedCodes = codesByBusiness.get(businessId) ?? new Set()
+    const code = makeUniqueOrderConsultationCode(usedCodes)
+    order.consultationCode = code
+    usedCodes.add(code)
+    codesByBusiness.set(businessId, usedCodes)
+  }
+
+  return migratedOrders
+}
+
 function addActivity(data, type, description, referenceId = null) {
   return [{ id: makeId('activity'), type, description, referenceId, business_id: BUSINESS_ID, createdAt: new Date().toISOString() }, ...data.activity].slice(0, 80)
 }
 
-export function createInitialBusinessData() {
+export function createInitialBusinessData({ assignOrderConsultationCodes = true } = {}) {
   const inventory = [
     { id: 'item-001', business_id: BUSINESS_ID, name: 'Shampoo Premium', category: 'Químicos', unit: 'ml', stock: 4900, minStock: 1000, cost: 32000, active: true },
     { id: 'item-002', business_id: BUSINESS_ID, name: 'Desengrasante', category: 'Químicos', unit: 'ml', stock: 1950, minStock: 500, cost: 18000, active: true },
@@ -122,7 +159,7 @@ export function createInitialBusinessData() {
     vehicles,
     services,
     employees,
-    orders,
+    orders: assignOrderConsultationCodes ? migrateMissingOrderConsultationCodes(orders) : orders,
     payments,
     manualTransactions: [],
     inventory,
@@ -143,50 +180,62 @@ export function createInitialBusinessData() {
 }
 
 export function loadBusinessData() {
+  let stored = null
   try {
-    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')
-    if (stored?.business?.business_id === BUSINESS_ID && Array.isArray(stored.orders) && Array.isArray(stored.clients)) {
-      const defaults = createInitialBusinessData()
-      return {
-        ...defaults,
-        ...stored,
-        business: {
-          ...defaults.business,
-          ...stored.business,
-          id: BUSINESS_ID,
-          business_id: BUSINESS_ID,
-          socials: { ...defaults.business.socials, ...(stored.business?.socials ?? {}) },
-          hours: Object.fromEntries(BUSINESS_DAYS.map((day) => [day, { ...defaults.business.hours[day], ...(stored.business?.hours?.[day] ?? {}) }])),
-        },
-        inventory: migrateInventoryItems(stored.inventory, defaults.inventory),
-        clients: stored.clients.map((client) => Object.fromEntries(Object.entries(client).filter(([key]) => !['document', 'email'].includes(key)))),
-        vehicles: removeLegacyVehicleCodes(stored.vehicles ?? defaults.vehicles),
-        services: (stored.services ?? defaults.services).map((service) => ({ ...service, recipe: Array.isArray(service.recipe) ? service.recipe : defaults.services.find((item) => item.id === service.id)?.recipe ?? [] })),
-        orders: migrateLegacyVehicleCodesToOrders(stored.orders.map((order) => ({
-          ...order,
-          recipeSnapshot: Array.isArray(order.recipeSnapshot) ? order.recipeSnapshot : defaults.services.find((item) => item.id === order.serviceId)?.recipe ?? [],
-          initialConditionNotes: order.initialConditionNotes?.trim() ?? '',
-          initialConditionPhotos: [],
-          inventoryConsumedAt: order.inventoryConsumedAt ?? (order.status === 'COMPLETED' ? order.completedAt ?? null : null),
-          paymentStatus: order.paymentStatus ?? (order.paymentId ? 'CONFIRMED' : order.status === 'COMPLETED' ? 'PENDING_CONFIRMATION' : null),
-        })), stored.vehicles ?? defaults.vehicles, BUSINESS_ID),
-        payments: (stored.payments ?? defaults.payments).map((payment) => ({ status: 'CONFIRMED', confirmedAt: payment.createdAt, ...payment })),
-        manualTransactions: Array.isArray(stored.manualTransactions) ? stored.manualTransactions : [],
-        appointments: Array.isArray(stored.appointments) ? stored.appointments : defaults.appointments,
-        inventoryMovements: Array.isArray(stored.inventoryMovements) ? stored.inventoryMovements : [],
-        photos: Array.isArray(stored.photos) ? stored.photos.filter((photo) => photo?.business_id === BUSINESS_ID && photo?.storageKey === photo?.id && photo?.url === null) : [],
-        // Older releases saved only preview metadata with url:null. Since the file
-        // itself was never persisted, those entries are intentionally not exposed as saved photos.
-      }
-    }
+    stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')
   } catch {
     localStorage.removeItem(STORAGE_KEY)
   }
-  return createInitialBusinessData()
+
+  if (stored?.business?.business_id === BUSINESS_ID && Array.isArray(stored.orders) && Array.isArray(stored.clients)) {
+    const defaults = createInitialBusinessData({ assignOrderConsultationCodes: false })
+    const normalizedOrders = stored.orders.map((order) => ({
+      ...order,
+      recipeSnapshot: Array.isArray(order.recipeSnapshot) ? order.recipeSnapshot : defaults.services.find((item) => item.id === order.serviceId)?.recipe ?? [],
+      initialConditionNotes: order.initialConditionNotes?.trim() ?? '',
+      initialConditionPhotos: [],
+      inventoryConsumedAt: order.inventoryConsumedAt ?? (order.status === 'COMPLETED' ? order.completedAt ?? null : null),
+      paymentStatus: order.paymentStatus ?? (order.paymentId ? 'CONFIRMED' : order.status === 'COMPLETED' ? 'PENDING_CONFIRMATION' : null),
+    }))
+    const legacyMigratedOrders = migrateLegacyVehicleCodesToOrders(normalizedOrders, stored.vehicles ?? defaults.vehicles, BUSINESS_ID)
+    const orders = migrateMissingOrderConsultationCodes(legacyMigratedOrders)
+    const data = {
+      ...defaults,
+      ...stored,
+      business: {
+        ...defaults.business,
+        ...stored.business,
+        id: BUSINESS_ID,
+        business_id: BUSINESS_ID,
+        socials: { ...defaults.business.socials, ...(stored.business?.socials ?? {}) },
+        hours: Object.fromEntries(BUSINESS_DAYS.map((day) => [day, { ...defaults.business.hours[day], ...(stored.business?.hours?.[day] ?? {}) }])),
+      },
+      inventory: migrateInventoryItems(stored.inventory, defaults.inventory),
+      clients: stored.clients.map((client) => Object.fromEntries(Object.entries(client).filter(([key]) => !['document', 'email'].includes(key)))),
+      vehicles: removeLegacyVehicleCodes(stored.vehicles ?? defaults.vehicles),
+      services: (stored.services ?? defaults.services).map((service) => ({ ...service, recipe: Array.isArray(service.recipe) ? service.recipe : defaults.services.find((item) => item.id === service.id)?.recipe ?? [] })),
+      orders,
+      payments: (stored.payments ?? defaults.payments).map((payment) => ({ status: 'CONFIRMED', confirmedAt: payment.createdAt, ...payment })),
+      manualTransactions: Array.isArray(stored.manualTransactions) ? stored.manualTransactions : [],
+      appointments: Array.isArray(stored.appointments) ? stored.appointments : defaults.appointments,
+      inventoryMovements: Array.isArray(stored.inventoryMovements) ? stored.inventoryMovements : [],
+      photos: Array.isArray(stored.photos) ? stored.photos.filter((photo) => photo?.business_id === BUSINESS_ID && photo?.storageKey === photo?.id && photo?.url === null) : [],
+      // Older releases saved only preview metadata with url:null. Since the file
+      // itself was never persisted, those entries are intentionally not exposed as saved photos.
+    }
+    const consultationCodesChanged = orders.some((order, index) => order.consultationCode !== normalizedOrders[index].consultationCode)
+    if (consultationCodesChanged) persistBusinessData(data)
+    return data
+  }
+
+  const initialData = createInitialBusinessData()
+  persistBusinessData(initialData)
+  return initialData
 }
 
 export function persistBusinessData(data) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
+  const serialized = JSON.stringify(data)
+  if (localStorage.getItem(STORAGE_KEY) !== serialized) localStorage.setItem(STORAGE_KEY, serialized)
 }
 
 export function resetBusinessData() {

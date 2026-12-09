@@ -1,5 +1,6 @@
 ﻿export const ROUTES = {
   LOGIN: '/login',
+  REGISTER: '/registro',
   DASHBOARD: '/dashboard',
   AGENDA: '/agenda',
   CLIENTS: '/clients',

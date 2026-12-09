@@ -17,7 +17,7 @@ function AuthLayout() {
           <Outlet />
         </div>
         <p className="mt-6 max-w-sm text-center text-xs leading-5 text-[#94A3B8]">Software premium para centros de detailing y lavaderos de vehículos.</p>
-        <p className="mt-2 text-center text-[11px] leading-4 text-[#94A3B8]/75">Acceso de demostración · No se conecta a servicios externos</p>
+        <p className="mt-2 text-center text-[11px] leading-4 text-[#94A3B8]/75">Acceso seguro para administradores y equipos de trabajo</p>
       </div>
     </main>
   )
