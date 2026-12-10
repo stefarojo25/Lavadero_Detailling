@@ -1071,6 +1071,22 @@ export type Database = {
           created_membership_id: string
         }[]
       }
+      create_order_with_items: {
+        Args: {
+          p_assigned_to?: string
+          p_business_id: string
+          p_client_id: string
+          p_discount?: number
+          p_items: Json
+          p_notes?: string
+          p_vehicle_id: string
+        }
+        Returns: {
+          consultation_code: string
+          order_id: string
+          order_number: number
+        }[]
+      }
     }
     Enums: {
       [_ in never]: never
