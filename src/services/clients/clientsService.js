@@ -1,4 +1,5 @@
 import { resolveActivePrincipal } from '../../features/auth/accessControl.js'
+import { validateVehicleValues } from '../vehicles/vehiclesService.js'
 import * as repository from './clientsRepository.js'
 
 function requireBusinessAccess(user, businessId) {
@@ -43,14 +44,28 @@ function normalizeClientValues(values = {}) {
   }
 }
 
-export async function listClients(user, businessId, clientRepository = repository) {
-  requireBusinessAccess(user, businessId)
-  return clientRepository.listClients(businessId)
+export async function createClient(user, businessId, values, clientRepository = repository) {
+  return createClientWithVehicles(user, businessId, values, [], clientRepository)
 }
 
-export async function createClient(user, businessId, values, clientRepository = repository) {
+export async function createClientWithVehicles(user, businessId, values, vehicleValues = [], clientRepository = repository) {
   requireBusinessAccess(user, businessId)
-  return clientRepository.createClient({ ...normalizeClientValues(values), business_id: businessId })
+  const normalizedClient = normalizeClientValues(values)
+  delete normalizedClient.active
+  if (!Array.isArray(vehicleValues)) throw new Error('La lista de vehículos no es válida.')
+
+  const normalizedVehicles = vehicleValues.map((vehicle) => {
+    const normalized = validateVehicleValues(vehicle, { requireClient: false })
+    delete normalized.client_id
+    delete normalized.active
+    return normalized
+  })
+
+  return clientRepository.createClientWithVehicles({
+    businessId,
+    client: normalizedClient,
+    vehicles: normalizedVehicles,
+  })
 }
 
 export async function updateClient(user, businessId, clientId, values, clientRepository = repository) {
@@ -62,5 +77,10 @@ export async function updateClient(user, businessId, clientId, values, clientRep
 export async function deleteClient(user, businessId, clientId, clientRepository = repository) {
   const principal = requireBusinessAccess(user, businessId)
   requireAdmin(principal)
-  return clientRepository.deleteClient(businessId, clientId)
+  return clientRepository.updateClient(businessId, clientId, { active: false })
+}
+
+export async function searchClientsPage(user, businessId, filters, clientRepository = repository) {
+  requireBusinessAccess(user, businessId)
+  return clientRepository.searchClientsPage(businessId, filters)
 }

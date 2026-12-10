@@ -1,10 +1,12 @@
 # Auditoría técnica — Lavadero Detailing
 
 **Fecha de revisión:** 9 de diciembre de 2026  
-**Alcance:** inspección estática del repositorio local. No se consultó Supabase, no se leyeron archivos `.env`, no se ejecutaron migraciones, no se instalaron dependencias y no se modificó código de la aplicación.  
+**Alcance de la auditoría inicial:** inspección estática del repositorio local. No se consultó Supabase, no se leyeron archivos `.env`, no se ejecutaron migraciones, no se instalaron dependencias y no se modificó código en esa revisión.
 **Validación ejecutada:** `npm run lint` (correcto); `npm ls --depth=0` (dependencias instaladas y resolubles). No se ejecutó build porque escribe artefactos en `dist`; no se encontraron archivos de pruebas automatizadas.
 
 > Las referencias de línea son aproximadas y corresponden al estado inspeccionado. Los estados de Supabase descritos como existentes (19 tablas con RLS, políticas, triggers y bucket privado) se toman del contexto proporcionado; no se verificaron remotamente.
+
+> **Actualización:** las secciones siguientes describen la línea base de aquella auditoría. El estado actual de Clientes/Vehículos, pruebas y fotografías se documenta en la sección 19.
 
 ## 1. Resumen ejecutivo
 
@@ -449,4 +451,18 @@ Este orden conserva las interfaces y minimiza el riesgo de que módulos financie
 
 ---
 
-**Resumen final:** el frontend tiene una base visual y reglas locales aprovechables. El estado real es “prototipo funcional local + autenticación Supabase parcial”; no es todavía una aplicación operativa multitenant conectada a la base existente. No se hicieron cambios de código ni de Supabase.  
+**Resumen de la línea base:** el frontend tenía una base visual y reglas locales aprovechables. El seguimiento actual de Clientes/Vehículos se consigna a continuación; no se han aplicado migraciones ni se ha consultado una instancia remota de Supabase.
+
+## 19. Seguimiento — Clientes y vehículos (9 de diciembre de 2026)
+
+- Producción usa repositorios Supabase con `business_id`; la vista Clientes obtiene páginas de 25 registros y filtra nombre, apellidos, teléfono, WhatsApp y placas con normalización de mayúsculas, tildes y separadores.
+- El alta del cliente y todos sus vehículos pasa por `create_client_with_vehicles`, una RPC `SECURITY INVOKER` que verifica `auth.uid()` y la membresía activa mediante `private.has_business_role`. La función inserta cliente y vehículos en la misma transacción; la FK compuesta y la restricción única por `business_id, normalized_plate` mantienen la integridad y revierten el alta completa ante errores.
+- `search_clients_page` valida igualmente la membresía y pagina resultados. Las políticas INSERT impiden que empleados creen clientes/vehículos inactivos; la modificación y la desactivación siguen siendo exclusivas de administradores. Los caminos de eliminación de la aplicación desactivan en vez de ejecutar DELETE.
+- La migración `20261210004000_integrate_client_vehicle_workflows.sql` es aditiva respecto a datos: crea dos funciones y reemplaza las políticas de inserción por políticas equivalentes con la regla de estado. **No se ha aplicado**; hace falta desplegarla antes de usar las nuevas llamadas RPC. El repositorio utiliza `private.has_business_role` en las políticas y migraciones posteriores, pero no contiene su definición; se debe confirmar en el proyecto remoto que exige membresía activa y roles correctos antes de desplegar. Tampoco se verificó remotamente RLS ni las restricciones actuales; la migración presupone la estructura establecida por `20261026120000_create_clients_and_vehicles.sql`.
+- No se cargan datos ficticios a Supabase. El modo demo/local sigue limitado a desarrollo y las operaciones de clientes/vehículos en modo producción llaman servicios Supabase.
+
+### Fotografías: fase independiente
+
+Las fotos actuales se guardan, leen y eliminan en `IndexedDB` mediante `services/photoStorage.js`, orquestadas por `BusinessDataProvider`; esos métodos están disponibles sólo en modo demo. No se migraron ni copiaron archivos.
+
+Para Storage se requiere una fase separada que incluya: bucket privado; rutas con prefijo `business_id` y referencias estables a vehículo/orden; políticas Storage que verifiquen membresía activa y tenant sin confiar en el path enviado por el navegador; URLs firmadas cortas emitidas después de autorizar; validación del MIME real (no sólo `File.type`), tamaño y formato; eliminación autorizada que coordine objeto y metadatos evitando objetos huérfanos; y una decisión explícita sobre migrar o descartar fotos que sólo existan en IndexedDB de cada dispositivo.

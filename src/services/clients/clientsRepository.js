@@ -1,7 +1,6 @@
 import { requireSupabase } from '../../lib/supabase.js'
 
 const CLIENT_COLUMNS = 'id, business_id, first_name, last_name, phone, address, whatsapp, observations, active, created_at, updated_at'
-const PAGE_SIZE = 1000
 
 function mapClient(row) {
   return {
@@ -19,27 +18,25 @@ function mapClient(row) {
   }
 }
 
-export async function listClients(businessId) {
+export async function createClientWithVehicles({ businessId, client: clientValues, vehicles }) {
   const client = requireSupabase()
-  const rows = []
-  for (let from = 0; ; from += PAGE_SIZE) {
-    const { data, error } = await client
-      .from('clients')
-      .select(CLIENT_COLUMNS)
-      .eq('business_id', businessId)
-      .order('first_name')
-      .order('last_name')
-      .range(from, from + PAGE_SIZE - 1)
-    if (error) throw new Error(`No fue posible consultar los clientes: ${error.message}`)
-    rows.push(...(data ?? []).map(mapClient))
-    if (!data || data.length < PAGE_SIZE) return rows
+  const { data, error } = await client.rpc('create_client_with_vehicles', {
+    p_business_id: businessId,
+    p_first_name: clientValues.first_name,
+    p_last_name: clientValues.last_name,
+    p_phone: clientValues.phone,
+    p_address: clientValues.address,
+    p_whatsapp: clientValues.whatsapp,
+    p_observations: clientValues.observations,
+    p_vehicles: vehicles,
+  })
+  if (error) {
+    const message = error.code === '23505'
+      ? 'Ya existe un vehículo con esa placa en este negocio.'
+      : error.message
+    throw new Error(`No fue posible registrar el cliente y sus vehículos: ${message}`)
   }
-}
-
-export async function createClient(values) {
-  const client = requireSupabase()
-  const { data, error } = await client.from('clients').insert(values).select(CLIENT_COLUMNS).single()
-  if (error) throw new Error(`No fue posible registrar el cliente: ${error.message}`)
+  if (!data || typeof data !== 'object') throw new Error('Supabase no devolvió el cliente registrado.')
   return mapClient(data)
 }
 
@@ -57,15 +54,22 @@ export async function updateClient(businessId, clientId, values) {
   return mapClient(data)
 }
 
-export async function deleteClient(businessId, clientId) {
+export async function searchClientsPage(businessId, filters = {}) {
   const client = requireSupabase()
-  const { data, error } = await client
-    .from('clients')
-    .delete()
-    .eq('business_id', businessId)
-    .eq('id', clientId)
-    .select('id')
-    .maybeSingle()
-  if (error) throw new Error(`No fue posible eliminar el cliente: ${error.message}`)
-  if (!data) throw new Error('No se encontró el cliente en este negocio o no tienes permisos para eliminarlo.')
+  const pageSize = filters.pageSize ?? 25
+  const page = filters.page ?? 1
+  const { data, error } = await client.rpc('search_clients_page', {
+    p_business_id: businessId,
+    p_query: String(filters.query ?? ''),
+    p_active: filters.active ?? null,
+    p_page_size: pageSize,
+    p_page: page,
+  })
+  if (error) throw new Error(`No fue posible consultar los clientes: ${error.message}`)
+  const result = Array.isArray(data) ? data[0] : null
+  if (!result || !Array.isArray(result.items)) throw new Error('Supabase devolvió una página de clientes no válida.')
+  return {
+    items: result.items.map(mapClient),
+    totalCount: Number(result.total_count),
+  }
 }

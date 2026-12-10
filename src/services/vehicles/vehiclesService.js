@@ -16,7 +16,7 @@ function requireAdmin(principal) {
   if (principal.role !== 'admin') throw new Error('Esta acción requiere permisos de administrador.')
 }
 
-export function validateVehicleValues(values = {}) {
+export function validateVehicleValues(values = {}, { requireClient = true } = {}) {
   const plate = String(values.plate ?? '').trim().toUpperCase()
   const normalizedPlate = normalizePlate(plate)
   const clientId = String(values.clientId ?? '').trim()
@@ -26,7 +26,7 @@ export function validateVehicleValues(values = {}) {
   const color = String(values.color ?? '').trim()
   const observations = String(values.observations ?? '').trim()
 
-  if (!clientId) throw new Error('Selecciona el cliente del vehículo.')
+  if (requireClient && !clientId) throw new Error('Selecciona el cliente del vehículo.')
   if (!normalizedPlate) throw new Error('La placa es obligatoria.')
   if (plate.length > 10 || !/^[A-Z0-9 ]+$/.test(plate)) throw new Error('La placa debe contener solo letras, números y espacios, con un máximo de 10 caracteres.')
   if (!VEHICLE_TYPES.includes(type)) throw new Error('Selecciona Moto, Carro o Camioneta.')
@@ -62,6 +62,7 @@ export async function listVehicles(user, businessId, vehicleRepository = reposit
 export async function createVehicle(user, businessId, values, vehicleRepository = repository) {
   requireBusinessAccess(user, businessId)
   const normalized = validateVehicleValues(values)
+  delete normalized.active
   await validateClientRelation(businessId, normalized.client_id, vehicleRepository)
   return vehicleRepository.createVehicle({ ...normalized, business_id: businessId })
 }
@@ -77,5 +78,5 @@ export async function updateVehicle(user, businessId, vehicleId, values, vehicle
 export async function deleteVehicle(user, businessId, vehicleId, vehicleRepository = repository) {
   const principal = requireBusinessAccess(user, businessId)
   requireAdmin(principal)
-  return vehicleRepository.deleteVehicle(businessId, vehicleId)
+  return vehicleRepository.updateVehicle(businessId, vehicleId, { active: false })
 }

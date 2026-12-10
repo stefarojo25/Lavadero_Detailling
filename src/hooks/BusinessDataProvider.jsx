@@ -6,6 +6,7 @@ import * as service from '../services/businessService.js'
 import { readPhotoFile as readStoredPhotoFile, removePhotoFile, storePhotoFile, validatePhotoFile } from '../services/photoStorage.js'
 import * as clientsService from '../services/clients/clientsService.js'
 import * as vehiclesService from '../services/vehicles/vehiclesService.js'
+import { matchesClientSearch, matchesVehiclePlate } from '../lib/search.js'
 
 const DEMO_MODE = import.meta.env?.VITE_DEMO_MODE === 'true'
 
@@ -13,6 +14,7 @@ function emptyBusinessData(businessId) {
   return {
     business: { id: businessId, business_id: businessId, active: true },
     clients: [],
+    clientCounts: { total: 0, active: 0 },
     vehicles: [],
     services: [],
     employees: [],
@@ -48,6 +50,10 @@ export function BusinessDataProvider({ children }) {
     if (!user?.business_id || status !== 'ready') return
     if (DEMO_MODE) {
       const nextData = service.loadBusinessData()
+      nextData.clientCounts = {
+        total: nextData.clients.length,
+        active: nextData.clients.filter((client) => client.active).length,
+      }
       dataRef.current = nextData
       setData(nextData)
       setError(null)
@@ -60,14 +66,16 @@ export function BusinessDataProvider({ children }) {
     setLoading(true)
     setError(null)
     try {
-      const [clients, vehicles] = await Promise.all([
-        clientsService.listClients(user, businessId),
+      const [allClients, activeClients, vehicles] = await Promise.all([
+        clientsService.searchClientsPage(user, businessId, { page: 1, pageSize: 1 }),
+        clientsService.searchClientsPage(user, businessId, { active: true, page: 1, pageSize: 1 }),
         vehiclesService.listVehicles(user, businessId),
       ])
       if (revision !== refreshRevisionRef.current) return
       const nextData = emptyBusinessData(businessId)
       nextData.business = { ...nextData.business, name: user.businessName, active: true }
-      nextData.clients = clients
+      nextData.clients = allClients.items
+      nextData.clientCounts = { total: allClients.totalCount, active: activeClients.totalCount }
       nextData.vehicles = vehicles
       dataRef.current = nextData
       setData(nextData)
@@ -162,20 +170,27 @@ export function BusinessDataProvider({ children }) {
   async function createClient(values, vehicleValues = []) {
     if (DEMO_MODE) return run(service.createClient, values, vehicleValues, user)
     if (!user?.business_id || status !== 'ready') throw new Error('No hay una membresía activa para registrar clientes.')
-    vehicleValues.forEach((vehicle) => vehiclesService.validateVehicleValues({ ...vehicle, clientId: 'pending-client' }))
-    const client = await clientsService.createClient(user, user.business_id, values)
-    try {
-      for (const vehicle of vehicleValues) {
-        await vehiclesService.createVehicle(user, user.business_id, { ...vehicle, clientId: client.id })
-      }
-    } catch (createError) {
-      await refresh()
-      const partialError = new Error(`El cliente quedó registrado, pero no se completó el registro de todos sus vehículos: ${createError.message}`, { cause: createError })
-      partialError.partialCommit = true
-      throw partialError
-    }
+    const client = await clientsService.createClientWithVehicles(user, user.business_id, values, vehicleValues)
     await refresh()
     return client
+  }
+
+  async function listClientsPage(filters = {}) {
+    if (DEMO_MODE) {
+      const currentData = dataRef.current
+      const query = String(filters.query ?? '')
+      const active = filters.active ?? null
+      const matched = currentData.clients.filter((client) => (
+        (matchesClientSearch(client, query) || matchesVehiclePlate(currentData.vehicles, client.id, query))
+        && (active === null || client.active === active)
+      ))
+      const pageSize = filters.pageSize ?? 25
+      const page = filters.page ?? 1
+      const start = (page - 1) * pageSize
+      return { items: matched.slice(start, start + pageSize), totalCount: matched.length }
+    }
+    if (!user?.business_id || status !== 'ready') throw new Error('No hay una membresía activa para consultar clientes.')
+    return clientsService.searchClientsPage(user, user.business_id, filters)
   }
 
   async function updateClient(id, values) {
@@ -227,6 +242,7 @@ export function BusinessDataProvider({ children }) {
     createClient,
     updateClient,
     deleteClient,
+    listClientsPage,
     createVehicle,
     updateVehicle,
     deleteVehicle,

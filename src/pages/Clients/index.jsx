@@ -1,4 +1,4 @@
-﻿import { useState } from 'react'
+﻿import { useEffect, useState } from 'react'
 import { CarFront, Eye, Pencil, Plus, Search, UserRound, Users } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import Modal from '../../components/shared/Modal.jsx'
@@ -9,20 +9,25 @@ import TextField from '../../components/ui/TextField.jsx'
 import { useAuth } from '../../features/auth/useAuth.js'
 import { useBusinessData } from '../../hooks/useBusinessData.js'
 import { formatDate, fullName, vehicleName } from '../../lib/formatters.js'
-import { matchesClientSearch, matchesVehiclePlate } from '../../lib/search.js'
 import PhotoGallery from '../../components/photos/PhotoGallery.jsx'
 
 const EMPTY_CLIENT = { fullName: '', phone: '', address: '', whatsapp: '', observations: '', active: true }
 const EMPTY_VEHICLE = { plate: '', type: 'Carro', brand: '', model: '', color: '', observations: '', active: true }
+const CLIENTS_PAGE_SIZE = 25
 
 function ClientsPage() {
-  const { data, loading, error: dataError, refresh, demoMode, createClient, updateClient, createVehicle, updateVehicle, uploadPhoto, listPhotos, readPhotoFile, deletePhoto } = useBusinessData()
+  const { data, loading, error: dataError, refresh, demoMode, createClient, updateClient, createVehicle, updateVehicle, listClientsPage, uploadPhoto, listPhotos, readPhotoFile, deletePhoto } = useBusinessData()
   const { user } = useAuth()
   const canCreateClient = user?.role === 'admin' || user?.role === 'employee'
   const canCreateVehicle = user?.role === 'admin' || user?.role === 'employee'
   const canAdministerClients = user?.role === 'admin'
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
+  const [page, setPage] = useState(1)
+  const [pageRevision, setPageRevision] = useState(0)
+  const [clientPage, setClientPage] = useState({ items: [], totalCount: 0 })
+  const [pageLoading, setPageLoading] = useState(true)
+  const [pageError, setPageError] = useState(null)
   const [dialog, setDialog] = useState(null)
   const [form, setForm] = useState(EMPTY_CLIENT)
   const [vehicleDrafts, setVehicleDrafts] = useState([])
@@ -31,10 +36,34 @@ function ClientsPage() {
   const [feedback, setFeedback] = useState(null)
   const [isSaving, setIsSaving] = useState(false)
 
-  const filteredClients = data.clients.filter((client) => {
-    return (matchesClientSearch(client, query) || matchesVehiclePlate(data.vehicles, client.id, query))
-      && (statusFilter === 'all' || client.active === (statusFilter === 'active'))
-  })
+  useEffect(() => {
+    let active = true
+    const timeoutId = window.setTimeout(async () => {
+      setPageLoading(true)
+      setPageError(null)
+      try {
+        const result = await listClientsPage({
+          query,
+          active: statusFilter === 'all' ? null : statusFilter === 'active',
+          page,
+          pageSize: CLIENTS_PAGE_SIZE,
+        })
+        if (active) setClientPage(result)
+      } catch (error) {
+        if (active) setPageError(error.message)
+      } finally {
+        if (active) setPageLoading(false)
+      }
+    }, query ? 250 : 0)
+    return () => {
+      active = false
+      window.clearTimeout(timeoutId)
+    }
+  }, [listClientsPage, page, pageRevision, query, statusFilter])
+
+  function reloadClientPage() {
+    setPageRevision((revision) => revision + 1)
+  }
 
   function openForm(client = null) {
     setForm(client ? { fullName: fullName(client), phone: client.phone, address: client.address ?? '', whatsapp: client.whatsapp ?? '', observations: client.observations ?? '', active: client.active } : { ...EMPTY_CLIENT })
@@ -57,8 +86,9 @@ function ClientsPage() {
         setFeedback({ type: 'success', message: vehicleDrafts.length ? 'Cliente y vehículos registrados. El código se generará al crear una orden.' : 'Cliente registrado.' })
       }
       setDialog(null)
+      setPage(1)
+      reloadClientPage()
     } catch (error) {
-      if (error.partialCommit) setDialog(null)
       setFeedback({ type: 'error', message: error.message })
     } finally {
       setIsSaving(false)
@@ -78,6 +108,7 @@ function ClientsPage() {
     try {
       await updateClient(client.id, { ...client, active: !client.active })
       setFeedback({ type: 'success', message: `Cliente ${client.active ? 'desactivado' : 'activado'}.` })
+      reloadClientPage()
     } catch (error) {
       setFeedback({ type: 'error', message: error.message })
     }
@@ -97,6 +128,7 @@ function ClientsPage() {
       else await createVehicle(values)
       setVehicleDialog(null)
       setFeedback({ type: 'success', message: vehicleDialog.vehicleId ? 'Vehículo actualizado.' : 'Vehículo asociado. El código se generará al crear una orden.' })
+      reloadClientPage()
     } catch (error) {
       setFeedback({ type: 'error', message: error.message })
     } finally {
@@ -112,7 +144,10 @@ function ClientsPage() {
     await deletePhoto(photoId)
   }
 
-  const detailClient = dialog?.type === 'detail' ? data.clients.find((client) => client.id === dialog.clientId) : null
+  const detailClient = dialog?.type === 'detail'
+    ? clientPage.items.find((client) => client.id === dialog.clientId) ?? data.clients.find((client) => client.id === dialog.clientId)
+    : null
+  const totalPages = Math.max(1, Math.ceil(clientPage.totalCount / CLIENTS_PAGE_SIZE))
 
   return (
     <div className="space-y-6">
@@ -121,20 +156,21 @@ function ClientsPage() {
         {canCreateClient && <Button type="button" onClick={() => openForm()}><Plus size={17} />Nuevo cliente</Button>}
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
-        <MetricCard label="Clientes registrados" value={data.clients.length} icon={Users} />
-        <MetricCard label="Activos" value={data.clients.filter((client) => client.active).length} tone="green" />
+        <MetricCard label="Clientes registrados" value={data.clientCounts?.total ?? data.clients.length} icon={Users} />
+        <MetricCard label="Activos" value={data.clientCounts?.active ?? data.clients.filter((client) => client.active).length} tone="green" />
         <MetricCard label="Vehículos asociados" value={data.vehicles.length} icon={CarFront} tone="amber" />
       </div>
       {dataError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-400/30 bg-red-400/10 px-4 py-3 text-sm text-red-200"><span>{dataError}</span><Button type="button" variant="secondary" onClick={() => void refresh()}>Reintentar</Button></div>}
       {feedback && <p role="status" className={`rounded-lg border px-4 py-3 text-sm ${feedback.type === 'error' ? 'border-red-400/30 bg-red-400/10 text-red-200' : 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200'}`}>{feedback.message}</p>}
       <section className="overflow-hidden rounded-xl border border-outline bg-surface">
         <div className="flex flex-col gap-3 border-b border-outline p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative w-full sm:max-w-sm"><Search size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar nombre, teléfono o placa" aria-label="Buscar clientes por nombre, teléfono o placa" className="h-10 w-full rounded-lg border border-outline bg-canvas pl-9 pr-3 text-sm text-foreground outline-none placeholder:text-muted focus:border-brand" /></div>
-          <div className="w-full sm:w-44"><SelectField id="client-filter" label="Estado" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">Todos</option><option value="active">Activos</option><option value="inactive">Inactivos</option></SelectField></div>
+          <div className="relative w-full sm:max-w-sm"><Search size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" aria-hidden="true" /><input value={query} onChange={(event) => { setQuery(event.target.value); setPage(1) }} placeholder="Buscar nombre, teléfono o placa" aria-label="Buscar clientes por nombre, teléfono o placa" className="h-10 w-full rounded-lg border border-outline bg-canvas pl-9 pr-3 text-sm text-foreground outline-none placeholder:text-muted focus:border-brand" /></div>
+          <div className="w-full sm:w-44"><SelectField id="client-filter" label="Estado" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1) }}><option value="all">Todos</option><option value="active">Activos</option><option value="inactive">Inactivos</option></SelectField></div>
         </div>
-        {loading ? <div className="px-5 py-14 text-center text-sm text-muted">Cargando clientes y vehículos…</div> : filteredClients.length === 0 ? <div className="px-5 py-14 text-center"><span className="mx-auto grid size-11 place-items-center rounded-xl bg-surface-secondary text-muted"><UserRound size={21} /></span><h3 className="mt-4 font-medium text-foreground">{query ? 'No hay coincidencias' : 'No hay clientes registrados'}</h3><p className="mt-1 text-sm text-muted">{query ? 'Prueba con otro nombre o teléfono.' : 'Registra el primer cliente para iniciar su historial.'}</p>{!query && canCreateClient && <Button type="button" onClick={() => openForm()} className="mt-5"><Plus size={16} />Agregar cliente</Button>}</div> : (
+        {pageError && <div role="alert" className="m-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-400/30 bg-red-400/10 px-4 py-3 text-sm text-red-200"><span>{pageError}</span><Button type="button" variant="secondary" onClick={reloadClientPage}>Reintentar</Button></div>}
+        {loading || pageLoading ? <div className="px-5 py-14 text-center text-sm text-muted">Cargando clientes y vehículos…</div> : clientPage.items.length === 0 ? <div className="px-5 py-14 text-center"><span className="mx-auto grid size-11 place-items-center rounded-xl bg-surface-secondary text-muted"><UserRound size={21} /></span><h3 className="mt-4 font-medium text-foreground">{query || statusFilter !== 'all' ? 'No hay coincidencias' : 'No hay clientes registrados'}</h3><p className="mt-1 text-sm text-muted">{query ? 'Prueba con otro nombre, teléfono o placa.' : 'Registra el primer cliente para iniciar su historial.'}</p>{!query && canCreateClient && <Button type="button" onClick={() => openForm()} className="mt-5"><Plus size={16} />Agregar cliente</Button>}</div> : (
           <ul className="divide-y divide-outline">
-            {filteredClients.map((client) => {
+            {clientPage.items.map((client) => {
               const vehicleCount = data.vehicles.filter((vehicle) => vehicle.clientId === client.id).length
               return <li key={client.id} className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div className="flex min-w-0 items-start gap-3">
@@ -149,6 +185,7 @@ function ClientsPage() {
             })}
           </ul>
         )}
+        {!pageLoading && clientPage.totalCount > CLIENTS_PAGE_SIZE && <div className="flex items-center justify-between border-t border-outline px-4 py-3 text-sm text-muted"><span>{clientPage.totalCount} clientes · Página {page} de {totalPages}</span><div className="flex gap-2"><Button type="button" variant="secondary" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>Anterior</Button><Button type="button" variant="secondary" disabled={page >= totalPages} onClick={() => setPage((current) => current + 1)}>Siguiente</Button></div></div>}
       </section>
 
       {dialog?.type === 'form' && <Modal title={dialog.clientId ? 'Editar cliente' : 'Nuevo cliente'} description="Registra nombre completo, teléfono y dirección." onClose={() => setDialog(null)} wide>
@@ -161,7 +198,7 @@ function ClientsPage() {
             <div className="sm:col-span-2"><TextField id="client-observations" name="observations" label="Observaciones" value={form.observations} onChange={updateField} maxLength={500} /></div>
             {dialog.clientId && <SelectField id="client-active" label="Estado" value={String(form.active)} onChange={(event) => setForm((current) => ({ ...current, active: event.target.value === 'true' }))}><option value="true">Activo</option><option value="false">Inactivo</option></SelectField>}
           </div>
-          {!dialog.clientId && <section className="space-y-4 rounded-lg border border-outline bg-canvas p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold text-foreground">Vehículos</h3><p className="mt-1 text-xs text-muted">Puedes registrar uno o varios ahora y agregar más después.</p></div><Button type="button" variant="secondary" onClick={() => setVehicleDrafts((current) => [...current, { ...EMPTY_VEHICLE }])}><Plus size={15} />Agregar vehículo</Button></div>{vehicleDrafts.map((vehicle, index) => <div key={`vehicle-draft-${index}`} className="grid gap-3 border-t border-outline pt-4 sm:grid-cols-2"><TextField id={`client-new-vehicle-plate-${index}`} label="Placa" value={vehicle.plate} onChange={(event) => updateVehicleDraft(index, 'plate', event.target.value)} required maxLength={10} /><SelectField id={`client-new-vehicle-type-${index}`} label="Tipo" value={vehicle.type} onChange={(event) => updateVehicleDraft(index, 'type', event.target.value)}><option>Moto</option><option>Carro</option><option>Camioneta</option></SelectField><TextField id={`client-new-vehicle-brand-${index}`} label="Marca" value={vehicle.brand} onChange={(event) => updateVehicleDraft(index, 'brand', event.target.value)} required maxLength={60} /><TextField id={`client-new-vehicle-model-${index}`} label="Modelo" value={vehicle.model} onChange={(event) => updateVehicleDraft(index, 'model', event.target.value)} required maxLength={60} /><TextField id={`client-new-vehicle-color-${index}`} label="Color" value={vehicle.color} onChange={(event) => updateVehicleDraft(index, 'color', event.target.value)} maxLength={40} /><SelectField id={`client-new-vehicle-active-${index}`} label="Estado" value={String(vehicle.active)} onChange={(event) => updateVehicleDraft(index, 'active', event.target.value === 'true')}><option value="true">Activo</option><option value="false">Inactivo</option></SelectField><Button type="button" variant="secondary" onClick={() => setVehicleDrafts((current) => current.filter((_, vehicleIndex) => vehicleIndex !== index))}>Quitar vehículo</Button></div>)}</section>}
+          {!dialog.clientId && <section className="space-y-4 rounded-lg border border-outline bg-canvas p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold text-foreground">Vehículos</h3><p className="mt-1 text-xs text-muted">Puedes registrar uno o varios ahora y agregar más después.</p></div><Button type="button" variant="secondary" onClick={() => setVehicleDrafts((current) => [...current, { ...EMPTY_VEHICLE }])}><Plus size={15} />Agregar vehículo</Button></div>{vehicleDrafts.map((vehicle, index) => <div key={`vehicle-draft-${index}`} className="grid gap-3 border-t border-outline pt-4 sm:grid-cols-2"><TextField id={`client-new-vehicle-plate-${index}`} label="Placa" value={vehicle.plate} onChange={(event) => updateVehicleDraft(index, 'plate', event.target.value)} required maxLength={10} /><SelectField id={`client-new-vehicle-type-${index}`} label="Tipo" value={vehicle.type} onChange={(event) => updateVehicleDraft(index, 'type', event.target.value)}><option>Moto</option><option>Carro</option><option>Camioneta</option></SelectField><TextField id={`client-new-vehicle-brand-${index}`} label="Marca" value={vehicle.brand} onChange={(event) => updateVehicleDraft(index, 'brand', event.target.value)} required maxLength={60} /><TextField id={`client-new-vehicle-model-${index}`} label="Modelo" value={vehicle.model} onChange={(event) => updateVehicleDraft(index, 'model', event.target.value)} required maxLength={60} /><TextField id={`client-new-vehicle-color-${index}`} label="Color" value={vehicle.color} onChange={(event) => updateVehicleDraft(index, 'color', event.target.value)} maxLength={40} /><Button type="button" variant="secondary" onClick={() => setVehicleDrafts((current) => current.filter((_, vehicleIndex) => vehicleIndex !== index))}>Quitar vehículo</Button></div>)}</section>}
           <div className="flex justify-end gap-2 border-t border-outline pt-4"><Button type="button" variant="secondary" onClick={() => setDialog(null)}>Cancelar</Button><Button type="submit" disabled={isSaving}>{isSaving ? 'Guardando…' : 'Guardar cliente'}</Button></div>
         </form>
       </Modal>}

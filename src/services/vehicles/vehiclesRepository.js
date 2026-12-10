@@ -68,16 +68,3 @@ export async function updateVehicle(businessId, vehicleId, values) {
   if (!data) throw new Error('No se encontró el vehículo en este negocio o no tienes permisos para modificarlo.')
   return mapVehicle(data)
 }
-
-export async function deleteVehicle(businessId, vehicleId) {
-  const client = requireSupabase()
-  const { data, error } = await client
-    .from('vehicles')
-    .delete()
-    .eq('business_id', businessId)
-    .eq('id', vehicleId)
-    .select('id')
-    .maybeSingle()
-  if (error) throw new Error(`No fue posible eliminar el vehículo: ${error.message}`)
-  if (!data) throw new Error('No se encontró el vehículo en este negocio o no tienes permisos para eliminarlo.')
-}
