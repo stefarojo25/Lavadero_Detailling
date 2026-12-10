@@ -1072,22 +1072,17 @@ export type Database = {
         }[]
       }
       create_order_with_items: {
-        Args: {
-          p_assigned_to?: string
-          p_business_id: string
-          p_client_id: string
-          p_discount?: number
-          p_items: Json
-          p_notes?: string
-          p_vehicle_id: string
-        }
-        Returns: {
-          consultation_code: string
-          order_id: string
-          order_number: number
-        }[]
+        Args: { p_assigned_to?: string; p_business_id: string; p_client_id: string; p_discount?: number; p_items: Json; p_notes?: string; p_vehicle_id: string }
+        Returns: { consultation_code: string; order_id: string; order_number: number }[]
       }
-    }
+      create_client_with_vehicles: {
+        Args: { p_business_id: string; p_full_name: string; p_phone?: string; p_whatsapp?: string; p_notes?: string; p_vehicles?: Json }
+        Returns: Json
+      }
+      search_clients_page: {
+        Args: { p_business_id: string; p_query?: string; p_page_size?: number; p_page?: number }
+        Returns: { items: Json; total_count: number }[]
+      }
     Enums: {
       [_ in never]: never
     }
