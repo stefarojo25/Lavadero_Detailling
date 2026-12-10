@@ -32,6 +32,7 @@ function makePrincipal(authUser, profile, membership) {
     active: true,
     businessName: membership.business.name,
     employeeId: membership.role === 'EMPLOYEE' ? authUser.id : null,
+    membership,
   }
 }
 
@@ -348,8 +349,33 @@ export function AuthProvider({ children }) {
     return syncSession(data.session)
   }
 
+  async function recoverPassword(email) {
+    const client = requireSupabase()
+    const { error } = await client.auth.resetPasswordForEmail(String(email ?? '').trim(), {
+      redirectTo: `${window.location.origin}/login`,
+    })
+    if (error) throw new Error('No fue posible iniciar la recuperación. Verifica el correo e inténtalo nuevamente.')
+  }
+
+  async function updatePassword(newPassword) {
+    const client = requireSupabase()
+    if (typeof newPassword !== 'string' || newPassword.length < 8 || newPassword.length > 128) {
+      throw new Error('La contraseña debe tener entre 8 y 128 caracteres.')
+    }
+    const { error } = await client.auth.updateUser({ password: newPassword })
+    if (error) throw new Error('No fue posible actualizar la contraseña.')
+  }
+
+  async function updateSession(session) {
+    if (!session?.user) {
+      clearAuthState()
+      return null
+    }
+    return syncSession(session)
+  }
+
   return (
-    <AuthContext.Provider value={{ ...authState, login, signUp, verifyEmailConfirmation, createBusiness, logout, selectBusiness, refreshSession }}>
+    <AuthContext.Provider value={{ ...authState, login, signUp, verifyEmailConfirmation, createBusiness, logout, selectBusiness, refreshSession, recoverPassword, updatePassword, updateSession }}>
       {children}
     </AuthContext.Provider>
   )

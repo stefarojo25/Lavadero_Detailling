@@ -475,10 +475,6 @@ export function saveEmployee(data, values, id, actor) {
   requireValue(email, 'El correo')
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('El correo del empleado no tiene un formato válido.')
   requireUnique(data.employees.filter((item) => item.business_id === businessId), 'email', email, 'un empleado', id)
-  const credential = values.credential
-  const credentialProvided = Boolean(credential)
-  if (!current && !credentialProvided) throw new Error('Define una contraseña temporal para el nuevo empleado.')
-  if (credentialProvided && (!credential.passwordSalt || !/^[a-f\d]{64}$/i.test(credential.passwordHash ?? ''))) throw new Error('Las credenciales temporales del empleado no son válidas.')
   const active = values.active === undefined ? current?.active ?? true : values.active === true || values.active === 'true'
   const employee = {
     id: current?.id ?? makeId('employee'),
@@ -488,9 +484,6 @@ export function saveEmployee(data, values, id, actor) {
     role: 'employee',
     active,
     joinedAt: current?.joinedAt ?? values.joinedAt ?? new Date().toISOString(),
-    passwordSalt: credential?.passwordSalt ?? current?.passwordSalt,
-    passwordHash: credential?.passwordHash ?? current?.passwordHash,
-    credentialStatus: credential?.credentialStatus ?? current?.credentialStatus ?? 'temporary',
   }
   if (current) return { ...data, employees: data.employees.map((item) => item.id === id ? employee : item) }
   return { ...data, employees: [employee, ...data.employees] }

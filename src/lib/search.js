@@ -11,6 +11,14 @@ export function normalizePlate(value) {
   return normalizeSearchText(value).replace(/[^a-z0-9]/g, '')
 }
 
+export function matchesVehiclePlate(vehicles, clientId, query) {
+  const normalizedQuery = normalizePlate(query)
+  if (!normalizedQuery) return false
+  return vehicles.some((vehicle) => (
+    vehicle.clientId === clientId && normalizePlate(vehicle.plate).includes(normalizedQuery)
+  ))
+}
+
 function normalizePhoneDigits(value) {
   const digits = String(value ?? '').replace(/\D/g, '')
   if (digits.length === 12 && digits.startsWith('57')) return digits.slice(2)

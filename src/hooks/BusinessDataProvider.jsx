@@ -4,18 +4,97 @@ import { useAuth } from '../features/auth/useAuth.js'
 import { isActivePrincipal } from '../features/auth/accessControl.js'
 import * as service from '../services/businessService.js'
 import { readPhotoFile as readStoredPhotoFile, removePhotoFile, storePhotoFile, validatePhotoFile } from '../services/photoStorage.js'
+import * as clientsService from '../services/clients/clientsService.js'
+import * as vehiclesService from '../services/vehicles/vehiclesService.js'
+
+const DEMO_MODE = import.meta.env?.VITE_DEMO_MODE === 'true'
+
+function emptyBusinessData(businessId) {
+  return {
+    business: { id: businessId, business_id: businessId, active: true },
+    clients: [],
+    vehicles: [],
+    services: [],
+    employees: [],
+    orders: [],
+    payments: [],
+    manualTransactions: [],
+    inventory: [],
+    inventoryMovements: [],
+    photos: [],
+    appointments: [],
+    activity: [],
+    orderSequence: 1,
+  }
+}
+
+function requireDemoOperation() {
+  if (!DEMO_MODE) throw new Error('Este módulo todavía no tiene integración operativa con Supabase.')
+}
 
 export function BusinessDataProvider({ children }) {
-  const { user } = useAuth()
-  const [data, setData] = useState(service.loadBusinessData)
+  const { user, status } = useAuth()
+  const [data, setData] = useState(DEMO_MODE ? service.loadBusinessData : emptyBusinessData(user?.business_id ?? null))
+  const [loading, setLoading] = useState(!DEMO_MODE)
+  const [error, setError] = useState(null)
   const dataRef = useRef(data)
+  const refreshRevisionRef = useRef(0)
 
   useEffect(() => {
     dataRef.current = data
-    service.persistBusinessData(data)
   }, [data])
 
+  async function refresh() {
+    if (!user?.business_id || status !== 'ready') return
+    if (DEMO_MODE) {
+      const nextData = service.loadBusinessData()
+      dataRef.current = nextData
+      setData(nextData)
+      setError(null)
+      setLoading(false)
+      return
+    }
+
+    const revision = ++refreshRevisionRef.current
+    const businessId = user.business_id
+    setLoading(true)
+    setError(null)
+    try {
+      const [clients, vehicles] = await Promise.all([
+        clientsService.listClients(user, businessId),
+        vehiclesService.listVehicles(user, businessId),
+      ])
+      if (revision !== refreshRevisionRef.current) return
+      const nextData = emptyBusinessData(businessId)
+      nextData.business = { ...nextData.business, name: user.businessName, active: true }
+      nextData.clients = clients
+      nextData.vehicles = vehicles
+      dataRef.current = nextData
+      setData(nextData)
+    } catch (refreshError) {
+      if (revision !== refreshRevisionRef.current) return
+      setError(refreshError instanceof Error ? refreshError.message : 'No fue posible cargar los datos del negocio.')
+    } finally {
+      if (revision === refreshRevisionRef.current) setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (status !== 'ready' || !user?.business_id) {
+      return
+    }
+    const timeoutId = window.setTimeout(() => {
+      void refresh()
+    }, 0)
+    return () => {
+      window.clearTimeout(timeoutId)
+      refreshRevisionRef.current += 1
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, user?.business_id])
+
   function run(operation, ...args) {
+    requireDemoOperation()
     const currentData = dataRef.current
     if (!isActivePrincipal(currentData, user)) throw new Error('La sesión ya no es válida o la cuenta está inactiva. Inicia sesión nuevamente.')
     const nextData = operation(currentData, ...args)
@@ -25,6 +104,7 @@ export function BusinessDataProvider({ children }) {
   }
 
   async function uploadPhoto(file, details) {
+    requireDemoOperation()
     const currentData = dataRef.current
     if (!isActivePrincipal(currentData, user)) throw new Error('La sesión ya no es válida o la cuenta está inactiva. Inicia sesión nuevamente.')
     validatePhotoFile(file)
@@ -41,22 +121,25 @@ export function BusinessDataProvider({ children }) {
       dataRef.current = nextData
       setData(nextData)
       return photo
-    } catch (error) {
+    } catch (photoError) {
       if (stored) await removePhotoFile(candidate.storageKey).catch(() => {})
-      throw error
+      throw photoError
     }
   }
 
   function listPhotos(filters) {
+    requireDemoOperation()
     return service.listPhotos(dataRef.current, filters, user)
   }
 
   async function readPhotoFile(id) {
+    requireDemoOperation()
     service.getPhoto(dataRef.current, id, user)
     return readStoredPhotoFile(id)
   }
 
   async function removePhoto(id) {
+    requireDemoOperation()
     const currentData = dataRef.current
     if (!isActivePrincipal(currentData, user)) throw new Error('La sesión ya no es válida o la cuenta está inactiva. Inicia sesión nuevamente.')
     const nextData = service.deletePhoto(currentData, id, user)
@@ -67,6 +150,7 @@ export function BusinessDataProvider({ children }) {
   }
 
   function runAndCleanRemovedPhotos(operation, ...args) {
+    requireDemoOperation()
     const currentData = dataRef.current
     const photoIds = (currentData.photos ?? []).map((photo) => photo.id)
     const nextData = run(operation, ...args)
@@ -75,14 +159,77 @@ export function BusinessDataProvider({ children }) {
     return nextData
   }
 
+  async function createClient(values, vehicleValues = []) {
+    if (DEMO_MODE) return run(service.createClient, values, vehicleValues, user)
+    if (!user?.business_id || status !== 'ready') throw new Error('No hay una membresía activa para registrar clientes.')
+    vehicleValues.forEach((vehicle) => vehiclesService.validateVehicleValues({ ...vehicle, clientId: 'pending-client' }))
+    const client = await clientsService.createClient(user, user.business_id, values)
+    try {
+      for (const vehicle of vehicleValues) {
+        await vehiclesService.createVehicle(user, user.business_id, { ...vehicle, clientId: client.id })
+      }
+    } catch (createError) {
+      await refresh()
+      const partialError = new Error(`El cliente quedó registrado, pero no se completó el registro de todos sus vehículos: ${createError.message}`, { cause: createError })
+      partialError.partialCommit = true
+      throw partialError
+    }
+    await refresh()
+    return client
+  }
+
+  async function updateClient(id, values) {
+    if (DEMO_MODE) return run(service.updateClient, id, values, user)
+    if (!user?.business_id || status !== 'ready') throw new Error('No hay una membresía activa para actualizar clientes.')
+    const client = await clientsService.updateClient(user, user.business_id, id, values)
+    await refresh()
+    return client
+  }
+
+  async function deleteClient(id) {
+    if (DEMO_MODE) return run(service.deleteClient, id, user)
+    if (!user?.business_id || status !== 'ready') throw new Error('No hay una membresía activa para eliminar clientes.')
+    await clientsService.deleteClient(user, user.business_id, id)
+    await refresh()
+  }
+
+  async function createVehicle(values) {
+    if (DEMO_MODE) return run(service.createVehicle, values, user)
+    if (!user?.business_id || status !== 'ready') throw new Error('No hay una membresía activa para registrar vehículos.')
+    const vehicle = await vehiclesService.createVehicle(user, user.business_id, values)
+    await refresh()
+    return vehicle
+  }
+
+  async function updateVehicle(id, values) {
+    if (DEMO_MODE) return run(service.updateVehicle, id, values, user)
+    if (!user?.business_id || status !== 'ready') throw new Error('No hay una membresía activa para actualizar vehículos.')
+    const vehicle = await vehiclesService.updateVehicle(user, user.business_id, id, values)
+    await refresh()
+    return vehicle
+  }
+
+  async function deleteVehicle(id) {
+    if (DEMO_MODE) return runAndCleanRemovedPhotos(service.deleteVehicle, id, user)
+    if (!user?.business_id || status !== 'ready') throw new Error('No hay una membresía activa para eliminar vehículos.')
+    await vehiclesService.deleteVehicle(user, user.business_id, id)
+    await refresh()
+  }
+
   const value = {
-    data,
-    createClient: (values, vehicles = []) => run(service.createClient, values, vehicles, user),
-    updateClient: (id, values) => run(service.updateClient, id, values, user),
-    deleteClient: (id) => run(service.deleteClient, id, user),
-    createVehicle: (values) => run(service.createVehicle, values, user),
-    updateVehicle: (id, values) => run(service.updateVehicle, id, values, user),
-    deleteVehicle: (id) => runAndCleanRemovedPhotos(service.deleteVehicle, id, user),
+    data: user?.business_id && data.business?.business_id !== user.business_id
+      ? emptyBusinessData(user.business_id)
+      : data,
+    loading,
+    error,
+    demoMode: DEMO_MODE,
+    refresh,
+    createClient,
+    updateClient,
+    deleteClient,
+    createVehicle,
+    updateVehicle,
+    deleteVehicle,
     createAppointment: (values) => run(service.createAppointment, values, user),
     updateAppointment: (id, values) => run(service.updateAppointment, id, values, user),
     cancelAppointment: (id) => run(service.cancelAppointment, id, user),
@@ -104,6 +251,7 @@ export function BusinessDataProvider({ children }) {
     deletePhoto: removePhoto,
     updateBusiness: (values) => run(service.updateBusiness, values, user),
     resetDemoData: () => {
+      requireDemoOperation()
       if (!isActivePrincipal(data, user) || user.role !== 'admin') throw new Error('Esta acción requiere una sesión activa de administrador.')
       ;(dataRef.current.photos ?? []).forEach((photo) => removePhotoFile(photo.id).catch(() => {}))
       const nextData = service.resetBusinessData()

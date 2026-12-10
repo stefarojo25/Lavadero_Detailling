@@ -16,6 +16,9 @@ import ReportsPage from '../pages/Reports/index.jsx'
 import ServicesPage from '../pages/Services/index.jsx'
 import SettingsPage from '../pages/Settings/index.jsx'
 import { ROUTES } from './routes.js'
+import DashboardLayout from '../layouts/DashboardLayout.jsx'
+
+const DEMO_MODE = import.meta.env?.VITE_DEMO_MODE === 'true'
 
 function AuthStatus({ title, message, children }) {
   return (
@@ -94,21 +97,22 @@ function BusinessAccessGate() {
     return <AuthStatus title="Verificando sesión" message="Estamos comprobando tu perfil y la membresía del negocio." />
   }
 
-  return (
-    <AuthStatus title="Autenticación conectada" message="La sesión, el rol y el negocio se verificaron en Supabase. Los módulos operativos siguen usando almacenamiento local y no se mostrarán aquí para evitar mezclar datos entre negocios antes de migrarlos.">
-      <div className="mt-5 rounded-xl border border-white/10 bg-slate-800/70 p-4 text-sm">
-        <p className="font-medium">{user.businessName ?? user.business_id}</p>
-        <p className="mt-1 text-slate-300">{user.name} · {user.role === 'admin' ? 'Administrador' : 'Empleado'}</p>
-      </div>
-      <button type="button" onClick={() => void handleLogout()} className="mt-5 rounded-lg border border-white/10 px-4 py-2 text-sm hover:bg-slate-800">Cerrar sesión</button>
-    </AuthStatus>
-  )
+  return <Outlet />
 }
 
 function PrivateRoute() {
   const { authUser, loading } = useAuth()
   if (loading) return <AuthStatus title="Cargando sesión" message="Verificando el acceso seguro." />
   return authUser ? <BusinessAccessGate /> : <Navigate to={ROUTES.LOGIN} replace />
+}
+
+function IntegrationUnavailable() {
+  const { user } = useAuth()
+  return (
+    <AuthStatus title="Módulo en preparación" message="Esta funcionalidad todavía no está integrada con Supabase. La sesión real no puede mezclar datos locales con datos del negocio.">
+      <p className="mt-4 text-sm text-slate-300">Negocio autorizado: {user?.businessName ?? user?.business_id}</p>
+    </AuthStatus>
+  )
 }
 
 function AppRouter() {
@@ -125,18 +129,20 @@ function AppRouter() {
         <Route path="estado" element={<RegistrationStatusPage />} />
       </Route>
       <Route element={<PrivateRoute />}>
-        <Route path="/" element={<Navigate to={ROUTES.DASHBOARD} replace />} />
-        <Route path={ROUTES.DASHBOARD} element={<DashboardPage />} />
-        <Route path={ROUTES.AGENDA} element={<AgendaPage />} />
-        <Route path={ROUTES.CLIENTS} element={<ClientsPage />} />
-        <Route path={ROUTES.SERVICES} element={<ServicesPage />} />
-        <Route path={ROUTES.ORDERS} element={<OrdersPage />} />
-        <Route element={isAdmin ? <Outlet /> : <Navigate to={ROUTES.DASHBOARD} replace />}>
-          <Route path={ROUTES.INVENTORY} element={<InventoryPage />} />
-          <Route path={ROUTES.CASH} element={<CashPage />} />
-          <Route path={ROUTES.REPORTS} element={<ReportsPage />} />
-          <Route path={ROUTES.EMPLOYEES} element={<EmployeesPage />} />
-          <Route path={ROUTES.SETTINGS} element={<SettingsPage />} />
+        <Route element={<DashboardLayout />}>
+          <Route path="/" element={<Navigate to={ROUTES.DASHBOARD} replace />} />
+          <Route path={ROUTES.DASHBOARD} element={DEMO_MODE ? <DashboardPage /> : <IntegrationUnavailable />} />
+          <Route path={ROUTES.AGENDA} element={DEMO_MODE ? <AgendaPage /> : <IntegrationUnavailable />} />
+          <Route path={ROUTES.CLIENTS} element={DEMO_MODE ? <ClientsPage /> : <ClientsPage />} />
+          <Route path={ROUTES.SERVICES} element={DEMO_MODE ? <ServicesPage /> : <IntegrationUnavailable />} />
+          <Route path={ROUTES.ORDERS} element={DEMO_MODE ? <OrdersPage /> : <IntegrationUnavailable />} />
+          <Route element={isAdmin ? <Outlet /> : <Navigate to={ROUTES.DASHBOARD} replace />}>
+            <Route path={ROUTES.INVENTORY} element={DEMO_MODE ? <InventoryPage /> : <IntegrationUnavailable />} />
+            <Route path={ROUTES.CASH} element={DEMO_MODE ? <CashPage /> : <IntegrationUnavailable />} />
+            <Route path={ROUTES.REPORTS} element={DEMO_MODE ? <ReportsPage /> : <IntegrationUnavailable />} />
+            <Route path={ROUTES.EMPLOYEES} element={DEMO_MODE ? <EmployeesPage /> : <IntegrationUnavailable />} />
+            <Route path={ROUTES.SETTINGS} element={DEMO_MODE ? <SettingsPage /> : <IntegrationUnavailable />} />
+          </Route>
         </Route>
       </Route>
       <Route path={ROUTES.PUBLIC_VEHICLE} element={<PublicLayout />}><Route index element={<PublicVehiclePage />} /></Route>

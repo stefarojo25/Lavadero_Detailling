@@ -9,7 +9,7 @@ import { useAuth } from '../../features/auth/useAuth.js'
 
 function LoginPage() {
   const navigate = useNavigate()
-  const { login, status, error: authError } = useAuth()
+  const { login, recoverPassword, status, error: authError } = useAuth()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [remember, setRemember] = useState(false)
@@ -28,6 +28,20 @@ function LoginPage() {
       setNotice(error.message)
     } finally {
       setIsSubmitting(false)
+    }
+  }
+
+  async function handleRecovery() {
+    setNotice('')
+    if (!email.trim()) {
+      setNotice('Ingresa tu correo para iniciar la recuperación.')
+      return
+    }
+    try {
+      await recoverPassword(email)
+      setNotice('Si la cuenta existe, recibirá un enlace de recuperación.')
+    } catch (error) {
+      setNotice(error.message)
     }
   }
 
@@ -71,7 +85,7 @@ function LoginPage() {
             <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} className="size-4 accent-[#3B82F6]" />
             Recordarme en este dispositivo
           </label>
-          <button type="button" onClick={() => setNotice('La recuperación de contraseña todavía no está habilitada. Contacta al administrador del negocio.')} className="text-left font-medium text-blue-300 transition hover:text-blue-200">¿Olvidaste tu contraseña?</button>
+          <button type="button" onClick={() => void handleRecovery()} className="text-left font-medium text-blue-300 transition hover:text-blue-200">¿Olvidaste tu contraseña?</button>
         </div>
         {(notice || (status === 'unconfigured' && authError)) && <p role="alert" className="rounded-xl border border-red-400/20 bg-red-400/10 px-3.5 py-3 text-sm text-red-200">{notice || authError}</p>}
         <Button type="submit" disabled={isSubmitting || status === 'unconfigured'} className="mt-2 min-h-12 w-full rounded-xl bg-linear-to-r from-[#2563EB] via-[#3B82F6] to-[#60A5FA] text-[15px] shadow-[0_8px_26px_rgba(37,99,235,0.32)] transition-all hover:brightness-110 active:scale-[0.99]">
