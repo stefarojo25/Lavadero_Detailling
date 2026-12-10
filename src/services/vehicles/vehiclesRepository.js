@@ -1,7 +1,7 @@
 import { requireSupabase } from '../../lib/supabase.js'
-import { FROM_DB } from './vehiclesService.js'
 const VEHICLE_COLUMNS='id,business_id,client_id,plate,plate_normalized,make,model,year,color,vehicle_type,notes,created_at,updated_at'
 const PAGE_SIZE=1000
+const FROM_DB={MOTORCYCLE:'Moto',CAR:'Carro',SUV:'Camioneta',PICKUP:'Camioneta',VAN:'Camioneta',TRUCK:'Camioneta',OTHER:'Carro'}
 function mapVehicle(row){return{id:row.id,business_id:row.business_id,clientId:row.client_id,plate:row.plate,normalizedPlate:row.plate_normalized??'',type:FROM_DB[row.vehicle_type]??'Carro',brand:row.make??'',model:row.model??'',year:row.year,color:row.color??'',observations:row.notes??'',notes:row.notes??'',active:true,createdAt:row.created_at,updatedAt:row.updated_at}}
 export async function listVehicles(businessId){const supabase=requireSupabase(),rows=[];for(let from=0;;from+=PAGE_SIZE){const{data,error}=await supabase.from('vehicles').select(VEHICLE_COLUMNS).eq('business_id',businessId).order('plate').range(from,from+PAGE_SIZE-1);if(error)throw new Error(`No fue posible consultar los vehículos: ${error.message}`);rows.push(...(data??[]).map(mapVehicle));if(!data||data.length<PAGE_SIZE)return rows}}
 export async function findClient(businessId,clientId){const supabase=requireSupabase();const{data,error}=await supabase.from('clients').select('id,business_id').eq('business_id',businessId).eq('id',clientId).maybeSingle();if(error)throw new Error(`No fue posible verificar el cliente seleccionado: ${error.message}`);return data}
