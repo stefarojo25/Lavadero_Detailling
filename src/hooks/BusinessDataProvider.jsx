@@ -66,16 +66,15 @@ export function BusinessDataProvider({ children }) {
     setLoading(true)
     setError(null)
     try {
-      const [allClients, activeClients, vehicles] = await Promise.all([
+      const [allClients, vehicles] = await Promise.all([
         clientsService.searchClientsPage(user, businessId, { page: 1, pageSize: 1 }),
-        clientsService.searchClientsPage(user, businessId, { active: true, page: 1, pageSize: 1 }),
         vehiclesService.listVehicles(user, businessId),
       ])
       if (revision !== refreshRevisionRef.current) return
       const nextData = emptyBusinessData(businessId)
       nextData.business = { ...nextData.business, name: user.businessName, active: true }
       nextData.clients = allClients.items
-      nextData.clientCounts = { total: allClients.totalCount, active: activeClients.totalCount }
+      nextData.clientCounts = { total: allClients.totalCount, active: allClients.totalCount }
       nextData.vehicles = vehicles
       dataRef.current = nextData
       setData(nextData)
