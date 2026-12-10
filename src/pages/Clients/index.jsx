@@ -101,7 +101,7 @@ function ClientsPage() {
   }
 
   function openVehicleForm(vehicle = null) {
-    setVehicleForm(vehicle ? { ...vehicle } : { plate: '', type: 'Carro', brand: '', model: '', color: '', observations: '', active: true })
+    setVehicleForm(vehicle ? { ...vehicle } : { plate: '', type: 'Carro', brand: '', model: '', color: '', observations: '' })
     setVehicleDialog({ vehicleId: vehicle?.id ?? null })
   }
 
@@ -141,7 +141,7 @@ function ClientsPage() {
         <div><p className="text-sm text-muted">Relación y atención</p><h2 className="mt-1 text-2xl font-semibold text-foreground">Clientes</h2><p className="mt-2 text-sm text-muted">Consulta perfiles, vehículos y órdenes asociadas.</p></div>
         {canCreateClient && <Button type="button" onClick={() => openForm()}><Plus size={17} />Nuevo cliente</Button>}
       </div>
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2">
         <MetricCard label="Clientes registrados" value={data.clientCounts?.total ?? data.clients.length} icon={Users} />
         <MetricCard label="Vehículos asociados" value={data.vehicles.length} icon={CarFront} tone="amber" />
       </div>
