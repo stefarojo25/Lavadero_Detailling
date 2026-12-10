@@ -14,7 +14,7 @@ BEGIN
  IF p_vehicles IS NULL OR jsonb_typeof(p_vehicles) IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'La lista de vehículos no es válida.' USING ERRCODE='22023'; END IF;
  IF EXISTS(SELECT 1 FROM jsonb_to_recordset(p_vehicles) AS v(plate text,vehicle_type text,make text,model text,color text,notes text)
  WHERE char_length(btrim(COALESCE(v.plate,''))) NOT BETWEEN 1 AND 10 OR btrim(v.plate)!~'^[A-Za-z0-9 ]+$'
- OR v.vehicle_type NOT IN ('CAR','MOTORCYCLE','SUV','PICKUP','VAN','TRUCK','OTHER')
+ OR v.vehicle_type IS NULL OR v.vehicle_type NOT IN ('CAR','MOTORCYCLE','SUV','PICKUP','VAN','TRUCK','OTHER')
  OR char_length(btrim(COALESCE(v.make,''))) NOT BETWEEN 1 AND 60 OR char_length(btrim(COALESCE(v.model,''))) NOT BETWEEN 1 AND 60
  OR char_length(COALESCE(v.color,''))>40 OR char_length(COALESCE(v.notes,''))>500) THEN
  RAISE EXCEPTION 'Uno o más vehículos tienen datos no válidos.' USING ERRCODE='22023'; END IF;
@@ -42,12 +42,12 @@ BEGIN
  WITH filtered AS(SELECT c.* FROM public.clients c WHERE c.business_id=p_business_id AND(
  v_query='' OR regexp_replace(lower(normalize(concat_ws(' ',c.full_name,c.phone,c.whatsapp),NFD)) COLLATE "C",'[^a-z0-9]','','g') LIKE '%'||v_query||'%'
  OR regexp_replace(COALESCE(c.phone,''),'[^0-9]','','g') LIKE '%'||v_phone_query||'%' OR regexp_replace(COALESCE(c.whatsapp,''),'[^0-9]','','g') LIKE '%'||v_phone_query||'%'
- OR EXISTS(SELECT 1 FROM public.vehicles v WHERE v.business_id=p_business_id AND v.client_id=c.id AND COALESCE(v.plate_normalized,'') LIKE '%'||v_query||'%')))
+ OR EXISTS(SELECT 1 FROM public.vehicles v WHERE v.business_id=p_business_id AND v.client_id=c.id AND upper(COALESCE(v.plate_normalized,'')) LIKE '%'||upper(v_query)||'%')))
  SELECT count(*) INTO v_total FROM filtered;
  WITH filtered AS(SELECT c.* FROM public.clients c WHERE c.business_id=p_business_id AND(
  v_query='' OR regexp_replace(lower(normalize(concat_ws(' ',c.full_name,c.phone,c.whatsapp),NFD)) COLLATE "C",'[^a-z0-9]','','g') LIKE '%'||v_query||'%'
  OR regexp_replace(COALESCE(c.phone,''),'[^0-9]','','g') LIKE '%'||v_phone_query||'%' OR regexp_replace(COALESCE(c.whatsapp,''),'[^0-9]','','g') LIKE '%'||v_phone_query||'%'
- OR EXISTS(SELECT 1 FROM public.vehicles v WHERE v.business_id=p_business_id AND v.client_id=c.id AND COALESCE(v.plate_normalized,'') LIKE '%'||v_query||'%')))
+ OR EXISTS(SELECT 1 FROM public.vehicles v WHERE v.business_id=p_business_id AND v.client_id=c.id AND upper(COALESCE(v.plate_normalized,'')) LIKE '%'||upper(v_query)||'%')))
  SELECT COALESCE(jsonb_agg(to_jsonb(page_rows)),'[]'::jsonb) INTO v_items FROM(SELECT f.* FROM filtered f ORDER BY f.full_name,f.id LIMIT p_page_size OFFSET(p_page::bigint-1)*p_page_size) page_rows;
  RETURN QUERY SELECT v_items,v_total;
 END;$function$;
